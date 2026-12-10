@@ -1,0 +1,195 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MERSAD</title><link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font-family:Cairo,sans-serif;background:#1B2F55;color:#fff}
+#test{background:#D4AF37;color:#1B2F55;text-align:center;font-weight:700;font-size:13px;padding:4px}
+main{max-width:640px;margin:auto}header{display:flex;gap:8px;align-items:center;padding:6px 10px}header img{width:52px;border-radius:8px}header b{flex:1;color:#D4AF37}header button{width:auto}
+#map{height:55vh;min-height:320px;direction:ltr}#map.full{height:82vh}
+@media(min-width:900px){#big{display:none}main{max-width:1200px;display:grid;grid-template-columns:400px 1fr;grid-template-rows:auto auto 1fr;column-gap:12px;align-items:start}header,#dev{grid-column:1/-1}#view{grid-column:1;grid-row:3}#map,#map.full{grid-column:2;grid-row:3;height:calc(100vh - 110px);position:sticky;top:0}}#view,#dev{padding:12px}
+button,input,select,textarea{font:inherit;width:100%;min-height:48px;margin:4px 0;border:0;border-radius:10px;padding:6px 10px;background:#fff;color:#111}
+button{background:#D4AF37;color:#1B2F55;font-weight:700;cursor:pointer}
+.big{min-height:80px;font-size:26px;background:#d93a3a;color:#fff}
+.row{display:flex;gap:6px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}.on{outline:4px solid #d93a3a}
+.card{background:#ffffff18;border-radius:12px;padding:10px;margin:8px 0}.card img{max-width:100%}
+#warn,#splash{position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;background:#1B2F55}#warn{background:#b32020}
+</style></head><body>
+<div id="splash"><img src="logo.svg" width="280" alt="MERSAD"></div><div id="warn" hidden></div>
+<div id="test">نسخة تجريبية – لا يتم إرسال أي بلاغ لجهات حقيقية</div>
+<main><header><img src="logo.svg" alt=""><b>MERSAD<br><small>لأمان شارعنا</small></b><button id="big" aria-label="تكبير الخريطة" onclick="$('map').classList.toggle('full')">⤢</button><button onclick="dev.hidden=!dev.hidden">اختبار</button><button onclick="sessionStorage.clear();location.reload()">خروج</button></header>
+<div id="dev" class="card" hidden><select id="ps" onchange="usePreset(this.value)"></select><button onclick="useSim=false;manual=null;gps();moved()">استخدم GPS الحقيقي</button><small>في وضع المحاكاة: اضغط الخريطة أو اسحب الدبوس لتغيير موقعك.</small></div>
+<div id="map"></div><div id="view"></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// Paste your Firebase config here (see README). null = data stays in this browser only.
+const FIREBASE=null;
+const CFG={watch:300,danger:1000,confirms:3,dupM:100,dupMin:30,steps:[5,15,50]};
+// type: [label, icon, institution types to notify, safety tip]
+const T={fire:['حريق','🔥',['f','a'],'اخرج من المبنى ولا تستخدم المصعد.'],
+car:['حادث سير','🚗',['a','p','t'],'لا تحرك المصاب، وأمّن المكان من بعيد.'],
+tanker:['انقلاب سيارة/ناقلة وقود','⛽',['a','p','t','f'],'ابتعد ولا تشعل أي نار.'],
+collapse:['انهيار مبنى','🏚️',['h','a','f','p','t'],'ابتعد عن المبنى والمباني المجاورة.'],
+gas:['تسريب غاز','💨',['f','g'],'لا تشعل نارًا ولا تلمس مفاتيح الكهرباء.'],
+elec:['ماس كهربائي','⚡',['f','e'],'لا تلمس الأسلاك ولا تستخدم الماء.'],
+flood:['سيول/غرق','🌊',['h','a','f','p','t'],'اصعد لمكان مرتفع ولا تعبر المياه.'],
+other:['أخرى','❗',['a','p'],'ابتعد عن الخطر.']};
+const IT={h:'مستشفى',a:'إسعاف وطوارئ',f:'مطافئ',p:'مركز شرطة',t:'مرور',g:'غاز',e:'كهرباء',w:'مياه'};
+const ST=['تم الإرسال','تم الاستلام','في الطريق','وصلنا','تم الحل'],SEV=[,['منخفض','#e8c33a'],['متوسط','#f08a20'],['عالي','#d93a3a']];
+const GOV='القاهرة,30.04,31.24;الجيزة,30.01,31.21;الإسكندرية,31.2,29.92;القليوبية,30.46,31.18;البحيرة,31.03,30.47;مطروح,31.35,27.24;دمياط,31.42,31.81;الدقهلية,31.04,31.38;كفر الشيخ,31.11,30.94;الغربية,30.79,31;المنوفية,30.55,31.01;الشرقية,30.59,31.5;بورسعيد,31.27,32.3;الإسماعيلية,30.6,32.27;السويس,29.97,32.55;شمال سيناء,31.13,33.8;جنوب سيناء,28.24,33.62;بني سويف,29.07,31.1;الفيوم,29.31,30.84;المنيا,28.11,30.75;أسيوط,27.18,31.18;سوهاج,26.56,31.7;قنا,26.16,32.72;الأقصر,25.69,32.64;أسوان,24.09,32.9;البحر الأحمر,27.26,33.81;الوادي الجديد,25.45,30.55'.split(';').map(s=>{const[n,a,b]=s.split(',');return{n,lat:+a,lng:+b}});
+const govs=Object.fromEntries(GOV.map(g=>[g.n,g.n]));
+const $=id=>document.getElementById(id),V=$('view');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const opts=(o,sel)=>Object.entries(o).map(([k,v])=>`<option value="${k}" ${k==sel?'selected':''}>${Array.isArray(v)?v[0]:v}</option>`).join('');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+
+/* Haversine: distance in metres between two {lat,lng} points on a sphere */
+function dist(a,b){const r=Math.PI/180,h=Math.sin((b.lat-a.lat)*r/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin((b.lng-a.lng)*r/2)**2;return 12742000*Math.asin(Math.sqrt(h))}
+const govOf=p=>GOV.reduce((x,y)=>dist(p,y)<dist(p,x)?y:x).n;
+
+/* ---- Storage: Firestore (all devices) or localStorage (tabs of one browser) ---- */
+let data={users:{},incidents:{},alerts:{}},db,user,mode='',cur,sel,pin,picked,shown=[],heat;
+const F={ty:'',st:'',sv:'',gov:''};
+const load=()=>data=JSON.parse(localStorage.mersad||'null')||data;
+function put(c,id,o){if(db)return db.collection(c).doc(id).set(o,{merge:true});load();data[c][id]={...data[c][id],...o};localStorage.mersad=JSON.stringify(data);render()}
+// Transaction: two institutions accepting at once cannot both own an incident
+function tx(c,id,fn){if(db){const ref=db.collection(c).doc(id);return db.runTransaction(async t=>{const p=fn((await t.get(ref)).data());if(p)t.update(ref,p)})}load();const p=fn(data[c][id]);if(p)put(c,id,p)}
+function seed(){
+ const add=(phone,o)=>put('users',phone,{phone,pass:'1234',status:'ok',...o});
+ add('01000000000',{name:'المدير',role:'admin'});add('01000000001',{name:'منى',role:'user'});add('01000000002',{name:'أحمد',role:'user'});
+ let n=0;[['القاهرة',30.044,31.236,'fapgeth'],['الجيزة',30.013,31.209,'fa'],['الإسكندرية',31.2,29.919,'fapge'],['دمنهور',31.034,30.468,'fa'],['طنطا',30.787,31,'h'],['المنصورة',31.041,31.381,'p'],['الأقصر',25.687,32.64,'fa'],['أسوان',24.089,32.9,'h'],['الغردقة',27.258,33.812,'a'],['شرم الشيخ',27.916,34.33,'p'],['مطروح',31.354,27.237,'h'],['العريش',31.131,33.798,'a']]
+ .forEach(([c,lat,lng,ks])=>[...ks].forEach((k,j)=>add('011'+String(++n).padStart(8,'0'),{name:IT[k]+' '+c,role:'inst',itype:k,lat:lat+j*.004,lng:lng+j*.003,gov:govOf({lat,lng}),cover:100})));
+}
+
+/* ---- Map and location ---- */
+const map=L.map('map',{minZoom:5,maxBounds:[[16,18],[38,44]]}).fitBounds([[22,25],[31.7,36]]);
+// OpenStreetMap refuses requests with no site address (a file opened from disk), so use Esri there
+const local=location.protocol==='file:';
+L.tileLayer(local?'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}':'https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:local?'© Esri':'© OpenStreetMap',maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin'}).addTo(map);
+// Redraw whenever the map box changes size, so no grey patches remain
+new ResizeObserver(()=>map.invalidateSize()).observe($('map'));
+const marks=L.markerClusterGroup().addTo(map),rings=L.layerGroup().addTo(map),accRing=L.circle([0,0],{radius:0});
+const meM=L.marker([0,0],{draggable:true,icon:L.divIcon({className:'',html:'<div style="width:20px;height:20px;border-radius:50%;background:#1677ff;border:3px solid #fff"></div>',iconSize:[20,20]})});
+let real,manual,sim,useSim=false,centered;
+const me=()=>useSim?sim:manual||real;
+function moved(){const p=me();if(p){meM.setLatLng(p).addTo(map);accRing.setLatLng(p).setRadius(p.acc||0).addTo(map)}check();if(mode==='home')render()}
+function setLoc(p){const q={lat:p.lat,lng:p.lng};if(useSim)sim=q;else manual=q;moved()}
+function gps(){navigator.geolocation.watchPosition(p=>{real={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy};if(!useSim){if(!centered){centered=1;map.setView(real,15)}moved()}},()=>alert('تعذر تحديد موقعك. اضغط على الخريطة لتحديده.'),{enableHighAccuracy:true})}
+function usePreset(v){if(!v)return;const[lat,lng]=v.split(',').map(Number);useSim=true;sim={lat,lng};map.setView(sim,15);moved()}
+$('ps').innerHTML=opts({'':'محاكاة موقعي…','30.044,31.236':'القاهرة','30.013,31.209':'الجيزة','31.2,29.919':'الإسكندرية','30.787,31':'الدلتا','25.687,32.64':'الأقصر','24.089,32.9':'أسوان','27.258,33.812':'البحر الأحمر','27.916,34.33':'سيناء','31.354,27.237':'مطروح','27.7,28.4':'طريق صحراوي بعيد'});
+meM.on('dragend',()=>setLoc(meM.getLatLng()));
+map.on('click',e=>{if(mode==='report')pin.setLatLng(e.latlng);else if(mode==='auth'||mode==='alert'){picked={lat:e.latlng.lat,lng:e.latlng.lng};if(pin)map.removeLayer(pin);pin=L.marker(picked).addTo(map)}else if(useSim||!real||real.acc>100)setLoc(e.latlng)});
+
+/* ---- Two-stage alerts + geofence ---- */
+const active=i=>i.st>=0&&i.st<4;
+// Stage 2 (public) only if an institution accepted OR enough independent users confirmed
+const isPublic=i=>active(i)&&(!!i.owner||i.confirms.length>=CFG.confirms);
+const ack=new Set();
+function beep(){try{const a=new AudioContext(),o=a.createOscillator();o.connect(a.destination);o.start();o.stop(a.currentTime+.7)}catch{}navigator.vibrate?.([500,200,500])}
+// Runs on every location update and every data change
+function check(){
+ const p=me(),w=$('warn');let hit;
+ if(p&&user?.role==='user'){
+  const zones=Object.entries(data.incidents).filter(([,i])=>isPublic(i)).map(([id,i])=>({id,at:i,r:i.sev==3?CFG.danger:CFG.watch,big:i.sev==3,title:T[i.type][0]}))
+  .concat(Object.entries(data.alerts).filter(([,a])=>a.on).map(([id,a])=>({id,at:a,r:a.radius,title:a.title+' – '+a.msg})));
+  hit=zones.map(z=>({...z,d:dist(p,z.at)})).filter(z=>z.d<=z.r&&!ack.has(z.id)).sort((a,b)=>!!b.big-!!a.big||a.d-b.d)[0];
+ }
+ if(hit&&w.dataset.id!==hit.id)beep();
+ w.hidden=!hit;w.dataset.id=hit?.id||'';
+ if(hit)w.innerHTML=`<h1>${hit.big?'ابعد فورًا':'انتبه'}</h1><h2>${esc(hit.title)}</h2><p>على بعد ${Math.round(hit.d)} متر. ابعد عن المنطقة.</p><button onclick="ack.add('${hit.id}');check()">فهمت</button>`;
+}
+
+/* ---- Routing: per needed type, widen 5 → 15 → 50 km, then governorate, then nearest ---- */
+function route(inc){
+ const all=Object.values(data.users).filter(u=>u.role==='inst'&&u.status==='ok').sort((a,b)=>dist(a,inc)-dist(b,inc)),targets=new Set();let near=false;
+ T[inc.type][2].forEach(k=>{const m=all.filter(u=>u.itype===k);if(!m.length)return;
+  const km=CFG.steps.find(r=>dist(m[0],inc)<=r*1000);let found;
+  if(km){near=true;found=m.filter(u=>dist(u,inc)<=km*1000)}else{found=m.filter(u=>u.gov===inc.gov);if(!found.length)found=[m[0]]}
+  found.forEach(u=>targets.add(u.phone))});
+ return{targets:[...targets],remote:!near};
+}
+const confirmInc=(id,who=user.phone)=>tx('incidents',id,i=>i.by!==who&&!i.confirms.includes(who)?{confirms:[...i.confirms,who]}:null);
+// Merge duplicates (same type, close in place and time), otherwise create and route
+function send(inc){
+ const d=Object.entries(data.incidents).find(([,i])=>active(i)&&i.type===inc.type&&dist(i,inc)<=CFG.dupM&&inc.t-i.t<=CFG.dupMin*60000);
+ if(d){confirmInc(d[0],inc.by);return d[0]}
+ put('incidents',inc.id,{...inc,...route(inc)});return inc.id;
+}
+// Weak signal: keep reports locally and send them when the connection returns
+const queue=()=>JSON.parse(localStorage.q||'[]');
+function flush(){if(navigator.onLine){queue().forEach(send);localStorage.removeItem('q')}}
+addEventListener('online',flush);
+
+/* ---- Screens ---- */
+function home(){if(pin)map.removeLayer(pin);pin=picked=null;mode='home';render()}
+function authView(signup){mode='auth';V.innerHTML=(signup?`<input id="nm" placeholder="الاسم"><select id="rl">${opts({'':'مستخدم',...IT})}</select><small>للمؤسسة: اضغط على الخريطة لتحديد موقعها</small>`:'')+
+ `<input id="ph" inputmode="tel" placeholder="رقم الهاتف"><input id="pw" type="password" placeholder="كلمة المرور">${signup?'<input id="otp" placeholder="رمز التحقق (123456)">':''}
+ <button onclick="${signup?'register()':'login()'}">${signup?'إنشاء الحساب':'دخول'}</button><button onclick="authView(${!signup})">${signup?'لدي حساب':'حساب جديد'}</button>`}
+function login(){const u=data.users[$('ph').value.trim()];if(!u||u.pass!==$('pw').value)return alert('بيانات غير صحيحة');sessionStorage.u=u.phone;home()}
+function register(){const phone=$('ph').value.trim(),k=$('rl').value,name=$('nm').value,pass=$('pw').value;
+ if(!/^01\d{9}$/.test(phone)||!name||!pass||$('otp').value!=='123456')return alert('راجع البيانات (رمز التحقق 123456)');
+ if(data.users[phone])return alert('الرقم مسجل');if(k&&!picked)return alert('حدد موقع المؤسسة على الخريطة');
+ sessionStorage.u=phone;put('users',phone,{phone,name,pass,...(k?{role:'inst',itype:k,...picked,gov:govOf(picked),cover:100,status:'pending'}:{role:'user',status:'ok'})});home()}
+const info=i=>`<b>${T[i.type][1]} ${T[i.type][0]}</b> (${SEV[i.sev][0]}) ${i.st<0?'بلاغ كاذب':ST[i.st]}<br>${esc(i.gov)} ${esc(i.road)} ${i.km?'كيلو '+esc(i.km):''}<br>${new Date(i.t).toLocaleString('ar-EG')}، تأكيدات: ${i.confirms.length}${i.remote?'<br>⚠️ منطقة بعيدة عن الخدمات':''}`;
+function reportView(){mode='report';sel='';const p=me()||map.getCenter();pin=L.marker(p,{draggable:true}).addTo(map);map.setView(p,16);
+ V.innerHTML=`<div class="grid">${Object.entries(T).map(([k,v])=>`<button onclick="pickType(this,'${k}')">${v[1]} ${v[0]}</button>`).join('')}</div>
+ <p>صورة (اختياري). لا تقترب من الخطر لتصوير الحادثة.</p><input id="photo" type="file" accept="image/*" capture="environment">
+ <small>اسحب الدبوس لتعديل المكان</small><select id="sv">${opts({1:'خطورة منخفضة',2:'خطورة متوسطة',3:'خطورة عالية'},2)}</select><textarea id="ds" placeholder="وصف (اختياري)"></textarea>
+ <div class="row"><input id="road" placeholder="اسم الطريق"><input id="km" placeholder="الكيلو"></div><button class="big" onclick="sendReport(this)">إرسال</button><button onclick="home()">إلغاء</button>`}
+function pickType(b,k){sel=k;b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))}
+// Compress the photo so it fits inside the database record
+async function shrink(f){const b=await createImageBitmap(f),s=Math.min(1,640/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*s;c.height=b.height*s;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.6)}
+async function sendReport(btn){if(!sel)return alert('اختر نوع الحادثة');btn.disabled=true;
+ const f=$('photo').files[0],{lat,lng}=pin.getLatLng();
+ const inc={id:uid(),type:sel,sev:+$('sv').value,lat,lng,gov:govOf({lat,lng}),desc:$('ds').value,road:$('road').value,km:$('km').value,photo:f?await shrink(f).catch(()=>''):'',t:Date.now(),by:user.phone,confirms:[],st:0};
+ if(!navigator.onLine){localStorage.q=JSON.stringify([...queue(),inc]);alert('في انتظار الإشارة. سيُرسل تلقائيًا.');return home()}
+ map.removeLayer(pin);pin=null;cur=send(inc);mode='track';render()}
+function track(id){cur=id;mode='track';render()}
+function trackView(){const i=data.incidents[cur];if(!i)return;V.innerHTML=`<div class="card">${info(i)}</div>${ST.map((s,n)=>`<div>${n<=i.st?'✅':'⚪'} ${s}</div>`).join('')}${i.ownerName?`<p>استلمه: ${esc(i.ownerName)}</p>`:''}<div class="card">${T[i.type][3]}<br><b>التطبيق لا يغني عن الاتصال بأرقام الطوارئ الرسمية.</b></div><button onclick="home()">رجوع</button>`}
+function userView(){const p=me();V.innerHTML=`<button class="big" onclick="reportView()">بلّغ عن حادثة</button>${p?'':'<p>نحتاج موقعك لتحديد مكان الحادثة وتحذيرك من الخطر القريب.</p><button onclick="gps()">السماح بالموقع</button>'}`+
+ Object.entries(data.incidents).filter(([,i])=>i.by===user.phone||(active(i)&&p&&dist(p,i)<5000)).map(([id,i])=>`<div class="card">${info(i)}${isPublic(i)?'':'<br>غير مؤكد'}
+ ${i.by===user.phone?`<button onclick="track('${id}')">تابع بلاغي</button>`:active(i)&&dist(p,i)<=500&&!i.confirms.includes(user.phone)?`<button onclick="confirmInc('${id}')">أؤكد</button>`:''}</div>`).join('')}
+// First institution to act owns the incident
+const act=(id,s)=>tx('incidents',id,i=>(!i.owner||i.owner===user.phone)&&active(i)?{owner:user.phone,ownerName:user.name,st:s}:null);
+const filt=(k,o,l)=>`<select onchange="F.${k}=this.value;render()">${opts({'':l},F[k])}${opts(o,F[k])}</select>`;
+function dashView(){
+ if(user.status!=='ok'){V.innerHTML=`<h2>${user.status==='pending'?'قيد التحقق':'تم رفض الحساب'}</h2>`;return}
+ shown=Object.entries(data.incidents).filter(([,i])=>(i.targets?.includes(user.phone)||dist(user,i)<=user.cover*1000)&&(!F.ty||i.type===F.ty)&&(!F.st||i.st==F.st)&&(!F.sv||i.sev==F.sv)&&(!F.gov||i.gov===F.gov))
+  .sort(([,a],[,b])=>(b.remote&&active(b))-(a.remote&&active(a))||dist(user,a)-dist(user,b));
+ const stats=Object.keys(T).map(k=>[T[k][0],shown.filter(x=>x[1].type===k).length]).filter(x=>x[1]).map(x=>x.join(': ')).join('، ');
+ V.innerHTML=`<h3>${esc(user.name)}</h3><button onclick="alertView()">إرسال تنبيه للمنطقة</button>
+ <div class="grid">${filt('ty',T,'كل الأنواع')}${filt('sv',{1:'منخفض',2:'متوسط',3:'عالي'},'كل الدرجات')}${filt('st',{...ST,'-1':'بلاغ كاذب'},'كل الحالات')}${filt('gov',govs,'كل المحافظات')}</div>
+ <p>${stats||'لا توجد بلاغات'}</p><button onclick="toggleHeat()">خريطة التكرار الحرارية</button>`+
+ Object.entries(data.alerts).filter(([,a])=>a.on&&a.by===user.phone).map(([id,a])=>`<div class="card">${esc(a.title)}<button onclick="put('alerts','${id}',{on:false})">إنهاء التنبيه</button></div>`).join('')+
+ shown.map(([id,i])=>`<div class="card" ${i.targets?.includes(user.phone)?'style="border:2px solid #D4AF37"':''}>${info(i)}<br>${(dist(user,i)/1000).toFixed(1)} كم<br>${esc(i.desc)}${i.photo?`<br><img src="${esc(i.photo)}" alt="">`:''}
+ <button onclick="map.setView([${+i.lat},${+i.lng}],16);scrollTo(0,0)">عرض على الخريطة</button>${!active(i)?'':i.owner&&i.owner!==user.phone?`<p>تم الاستلام بواسطة ${esc(i.ownerName)}</p>`:`<div class="grid">${[[1,'استلمت'],[2,'في الطريق'],[3,'وصلنا'],[4,'تم الحل'],[-1,'بلاغ كاذب']].map(([s,l])=>`<button onclick="act('${id}',${s})">${l}</button>`).join('')}</div>`}</div>`).join('')}
+function toggleHeat(){if(heat){map.removeLayer(heat);heat=null}else heat=L.heatLayer(shown.map(([,i])=>[i.lat,i.lng,1]),{radius:30}).addTo(map)}
+function alertView(){mode='alert';picked=null;V.innerHTML=`<select id="at"><option>شبورة</option><option>أمطار غزيرة/سيول</option><option>إغلاق طريق</option></select><input id="an" placeholder="العنوان"><input id="am" placeholder="الرسالة"><input id="ar" type="number" value="1000" placeholder="النطاق بالمتر"><p>اضغط على الخريطة لتحديد مركز التنبيه</p><button onclick="sendAlert()">إرسال</button><button onclick="home()">إلغاء</button>`}
+// Alerts must stay fully inside the institution's coverage
+function sendAlert(){const r=+$('ar').value,p=picked||user;if(!(r>0)||dist(user,p)+r>user.cover*1000)return alert('خارج نطاق تغطيتك');put('alerts',uid(),{title:$('at').value+' '+$('an').value,msg:$('am').value,lat:p.lat,lng:p.lng,radius:r,by:user.phone,on:true});home()}
+function adminView(){V.innerHTML=filt('gov',govs,'كل المحافظات')+Object.values(data.users).filter(u=>u.role==='inst'&&(!F.gov||u.gov===F.gov)).sort((a,b)=>(b.status==='pending')-(a.status==='pending')).map(u=>`<div class="card">${esc(u.name)} (${esc(u.gov)}): ${{ok:'مقبولة',pending:'قيد التحقق',rejected:'مرفوضة'}[u.status]}<div class="row"><button onclick="put('users','${esc(u.phone)}',{status:'ok'})">قبول</button><button onclick="put('users','${esc(u.phone)}',{status:'rejected'})">رفض</button></div></div>`).join('')}
+function draw(){marks.clearLayers();rings.clearLayers();
+ Object.values(data.incidents).filter(active).forEach(i=>{marks.addLayer(L.marker(i,{opacity:isPublic(i)?1:.6,icon:L.divIcon({className:'',iconSize:[36,36],html:`<div style="font-size:22px;text-align:center;border-radius:50%;background:${SEV[i.sev][1]}">${T[i.type][1]}</div>`})}));
+  if(isPublic(i))rings.addLayer(L.circle(i,{radius:i.sev==3?CFG.danger:CFG.watch,color:SEV[i.sev][1]}))});
+ Object.values(data.alerts).filter(a=>a.on).forEach(a=>rings.addLayer(L.circle(a,{radius:a.radius,color:'#f08a20'})))}
+function render(){user=data.users[sessionStorage.u];draw();check();
+ if(mode==='report'||mode==='alert')return;
+ if(!user){if(mode!=='auth')authView();return}
+ if(mode==='auth'||!mode)mode='home';
+ if(mode==='track')return trackView();
+ ({admin:adminView,inst:dashView,user:userView})[user.role]()}
+async function start(){
+ if(FIREBASE){firebase.initializeApp(FIREBASE);db=firebase.firestore();
+  if(!(await db.collection('users').doc('01000000000').get()).exists)seed();
+  Object.keys(data).forEach(c=>db.collection(c).onSnapshot(s=>{data[c]=Object.fromEntries(s.docs.map(d=>[d.id,d.data()]));render()}))
+ }else{load();if(!data.users['01000000000'])seed();onstorage=()=>{load();render()}}
+ render();setTimeout(flush,4000);
+}
+start();setTimeout(()=>$('splash').remove(),1200);
+</script></body></html>
