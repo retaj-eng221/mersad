@@ -29,7 +29,14 @@ button{background:#D4AF37;color:#1B2F55;font-weight:700;cursor:pointer}
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
 // Paste your Firebase config here (see README). null = data stays in this browser only.
-const FIREBASE=null;
+const FIREBASE={
+  apiKey: "AIzaSyDzSfH2fczscBhRi8Buvmc97XiIaBx72hg",
+  authDomain: "mersad-26de4.firebaseapp.com",
+  projectId: "mersad-26de4",
+  storageBucket: "mersad-26de4.firebasestorage.app",
+  messagingSenderId: "458957123882",
+  appId: "1:458957123882:web:df561c78eb3451c4ea2e53"
+};
 const CFG={watch:300,danger:1000,confirms:3,dupM:100,dupMin:30,steps:[5,15,50]};
 // type: [label, icon, institution types to notify, safety tip]
 const T={fire:['حريق','🔥',['f','a'],'اخرج من المبنى ولا تستخدم المصعد.'],
